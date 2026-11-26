@@ -1,6 +1,9 @@
 """入参校验。"""
 from __future__ import annotations
 
+import time
+from datetime import datetime
+
 from fastapi import HTTPException
 
 from models import ENV_CODES, OVERRIDE_EFFECT, RULE_KINDS
@@ -53,3 +56,25 @@ def env_code_ok(code: str) -> str:
     if code not in ENV_CODES:
         raise HTTPException(400, detail="环境代码非法")
     return code
+
+
+def require_expiry(v: object, now: float | None = None) -> float:
+    """覆盖失效时刻：缺失、非法或已过期一律拒写（甲口径，覆盖正式册零增）。"""
+    if v is None or (isinstance(v, str) and not v.strip()):
+        raise HTTPException(400, detail="覆盖必须填写失效时刻")
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        ts = float(v)
+    elif isinstance(v, str):
+        raw = v.strip()
+        try:
+            ts = float(raw)
+        except ValueError:
+            try:
+                ts = datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+            except ValueError as e:
+                raise HTTPException(400, detail="失效时刻格式非法") from e
+    else:
+        raise HTTPException(400, detail="失效时刻格式非法")
+    if not ts > (time.time() if now is None else now):
+        raise HTTPException(400, detail="失效时刻须晚于当前时刻")
+    return ts

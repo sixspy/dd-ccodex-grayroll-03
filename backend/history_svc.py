@@ -1,12 +1,20 @@
 """变更历史。"""
 from __future__ import annotations
 
+import time
+
 from fastapi import APIRouter, Header
 
 from auth import current_user
 from db import connect
 
 router = APIRouter(prefix="/api/history", tags=["history"])
+
+
+def _fmt(ts) -> str:
+    if ts is None:
+        return ""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(ts)))
 
 
 @router.get("")
@@ -27,4 +35,6 @@ def list_history(authorization: str | None = Header(default=None), limit: int = 
                 (limit,),
             ).fetchall()
         ]
+    for r in rows:
+        r["expires_at_label"] = _fmt(r.get("expires_at"))
     return {"items": rows}

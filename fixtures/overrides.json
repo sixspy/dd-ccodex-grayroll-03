@@ -7,7 +7,8 @@
     "effect": "force_on",
     "note": "值班强制开",
     "active": 1,
-    "updated_at": 1700210000.0
+    "updated_at": 1700210000.0,
+    "expires_at": 3000000000.0
   },
   {
     "id": 2,
@@ -17,6 +18,7 @@
     "effect": "force_off",
     "note": "问题账号关闭",
     "active": 1,
-    "updated_at": 1700160000.0
+    "updated_at": 1700160000.0,
+    "expires_at": 3000000000.0
   }
 ]

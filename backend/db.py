@@ -130,7 +130,20 @@ CREATE TABLE IF NOT EXISTS overrides(
   effect TEXT NOT NULL,
   note TEXT NOT NULL DEFAULT '',
   active INTEGER NOT NULL DEFAULT 1,
+  expires_at REAL,
   updated_at REAL NOT NULL,
+  UNIQUE(flag_id, env_id, subject_key)
+);
+CREATE TABLE IF NOT EXISTS override_priority_ledger(
+  id INTEGER PRIMARY KEY,
+  override_id INTEGER NOT NULL REFERENCES overrides(id),
+  flag_id INTEGER NOT NULL REFERENCES flags(id),
+  env_id INTEGER NOT NULL REFERENCES environments(id),
+  subject_key TEXT NOT NULL,
+  source TEXT NOT NULL,
+  priority INTEGER NOT NULL,
+  expires_at REAL NOT NULL,
+  created_at REAL NOT NULL,
   UNIQUE(flag_id, env_id, subject_key)
 );
 CREATE TABLE IF NOT EXISTS change_history(
@@ -140,6 +153,7 @@ CREATE TABLE IF NOT EXISTS change_history(
   action TEXT NOT NULL,
   detail TEXT NOT NULL,
   actor TEXT NOT NULL,
+  expires_at REAL,
   created_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS audit_log(
@@ -149,6 +163,7 @@ CREATE TABLE IF NOT EXISTS audit_log(
   entity TEXT NOT NULL,
   entity_id INTEGER,
   detail TEXT NOT NULL,
+  expires_at REAL,
   created_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS row_locks(
@@ -187,6 +202,35 @@ CREATE TABLE IF NOT EXISTS experiment_bridge_stub(
 
 def _load(name: str):
     return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    """本地库沿用：给旧库补 expires_at 列。
+
+    旧库中缺失效时刻的覆盖不发明到期，故障关闭：求值不认（override_ignored=
+    missing_expiry），覆盖页提示补时刻后方可生效。已带到期的遗留正式覆盖补齐
+    优先序台账，保证账实同源。
+    """
+    for table in ("overrides", "change_history", "audit_log"):
+        cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        if "expires_at" not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN expires_at REAL")
+
+    filled = conn.execute(
+        "SELECT * FROM overrides WHERE active=1 AND expires_at IS NOT NULL"
+    ).fetchall()
+    for o in filled:
+        exists = conn.execute(
+            "SELECT 1 FROM override_priority_ledger WHERE flag_id=? AND env_id=? AND subject_key=?",
+            (o["flag_id"], o["env_id"], o["subject_key"]),
+        ).fetchone()
+        if not exists:
+            conn.execute(
+                "INSERT INTO override_priority_ledger(override_id, flag_id, env_id, subject_key, source, priority, expires_at, created_at) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (o["id"], o["flag_id"], o["env_id"], o["subject_key"], "ledger_backfill", 100,
+                 o["expires_at"], o["updated_at"]),
+            )
 
 
 def seed(conn: sqlite3.Connection) -> None:
@@ -246,8 +290,8 @@ def seed(conn: sqlite3.Connection) -> None:
         )
     for o in _load("overrides.json"):
         conn.execute(
-            "INSERT INTO overrides(id, flag_id, env_id, subject_key, effect, note, active, updated_at) "
-            "VALUES(?,?,?,?,?,?,?,?)",
+            "INSERT INTO overrides(id, flag_id, env_id, subject_key, effect, note, active, expires_at, updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
             (
                 o["id"],
                 o["flag_id"],
@@ -256,13 +300,23 @@ def seed(conn: sqlite3.Connection) -> None:
                 o["effect"],
                 o.get("note", ""),
                 o["active"],
+                o.get("expires_at"),
                 o["updated_at"],
             ),
         )
+        if o.get("expires_at") is not None and o["active"]:
+            conn.execute(
+                "INSERT INTO override_priority_ledger(override_id, flag_id, env_id, subject_key, source, priority, expires_at, created_at) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (o["id"], o["flag_id"], o["env_id"], o["subject_key"], "seed", 100,
+                 o["expires_at"], o["updated_at"]),
+            )
     for h in _load("change_history.json"):
         conn.execute(
-            "INSERT INTO change_history(id, flag_id, env_id, action, detail, actor, created_at) VALUES(?,?,?,?,?,?,?)",
-            (h["id"], h.get("flag_id"), h.get("env_id"), h["action"], h["detail"], h["actor"], h["created_at"]),
+            "INSERT INTO change_history(id, flag_id, env_id, action, detail, actor, expires_at, created_at) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (h["id"], h.get("flag_id"), h.get("env_id"), h["action"], h["detail"], h["actor"],
+             h.get("expires_at"), h["created_at"]),
         )
     sched_path = FIXTURES / "rollout_schedules.json"
     if sched_path.exists():
@@ -282,5 +336,8 @@ def seed(conn: sqlite3.Connection) -> None:
 def init_db() -> None:
     with connect() as conn:
         conn.executescript(SCHEMA)
+        migrate(conn)
         seed(conn)
+        conn.commit()
+        migrate(conn)  # 新种子同样补账（账实同源）
         conn.commit()

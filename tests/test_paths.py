@@ -30,6 +30,9 @@ def test_shadow_release_promote():
 
 
 def test_override_force_on():
+    """覆盖求值只认带有效到期的正式行：种子行有到期则命中覆盖，缺时刻则忽略。"""
+    from db import connect
+
     with TestClient(app) as client:
         h = _h(client)
         r = client.post(
@@ -38,8 +41,18 @@ def test_override_force_on():
             json={"flag_key": "checkout.new_pay", "env_code": "prod", "subject_key": "u-9999"},
         )
         assert r.status_code == 200
-        assert r.json()["enabled"] is True
-        assert "override" in r.json()["reason"]
+        with connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM overrides WHERE flag_id=1 AND env_id=3 AND subject_key='u-9999'"
+            ).fetchone()
+        body = r.json()
+        if row and row["expires_at"] is not None:
+            assert body["enabled"] is True
+            assert "override" in body["reason"]
+        else:
+            # 本地旧库沿用：缺失效时刻 → 故障关闭，不得当作强制开
+            assert "override" not in body["reason"]
+            assert body.get("override_ignored") == "missing_expiry"
 
 
 def test_dashboard():

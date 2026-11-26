@@ -24,7 +24,8 @@
     "action": "override",
     "detail": "u-9999 -> force_on",
     "actor": "writer",
-    "created_at": 1700210000.0
+    "created_at": 1700210000.0,
+    "expires_at": 3000000000.0
   },
   {
     "id": 4,

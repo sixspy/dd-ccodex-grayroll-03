@@ -1,4 +1,4 @@
-"""功能开关登记。"""
+"""功能开关登记（含覆盖到期摘要，与覆盖正式册联查）。"""
 from __future__ import annotations
 
 import time
@@ -15,6 +15,29 @@ from validators import require_flag_key, require_str
 router = APIRouter(prefix="/api/flags", tags=["flags"])
 
 
+def _override_summary(conn, fid: int) -> dict:
+    """开关视角的覆盖到期摘要：缺时刻/已过期不得被当作强制开。"""
+    now = time.time()
+    rows = conn.execute(
+        "SELECT id, subject_key, effect, active, expires_at FROM overrides WHERE flag_id=?", (fid,)
+    ).fetchall()
+    active = [r for r in rows if int(r["active"]) == 1]
+    no_expiry = [r for r in active if r["expires_at"] is None]
+    expired = [
+        r for r in active if r["expires_at"] is not None and float(r["expires_at"]) <= now
+    ]
+    effective = [
+        r for r in active if r["expires_at"] is not None and float(r["expires_at"]) > now
+    ]
+    return {
+        "override_active": len(active),
+        "override_effective": len(effective),
+        "override_no_expiry": len(no_expiry),
+        "override_expired": len(expired),
+        "override_invalid_subjects": [r["subject_key"] for r in no_expiry + expired],
+    }
+
+
 class FlagIn(BaseModel):
     key: str
     title: str
@@ -27,8 +50,10 @@ def list_flags(authorization: str | None = Header(default=None)):
     current_user(authorization)
     with connect() as conn:
         rows = [dict(r) for r in conn.execute("SELECT * FROM flags ORDER BY id").fetchall()]
+        summaries = {r["id"]: _override_summary(conn, r["id"]) for r in rows}
     for r in rows:
         r["status_label"] = FLAG_STATUS_LABEL.get(r["status"], r["status"])
+        r.update(summaries[r["id"]])
     return {"items": rows}
 
 
@@ -37,10 +62,12 @@ def get_flag(flag_id: int, authorization: str | None = Header(default=None)):
     current_user(authorization)
     with connect() as conn:
         row = conn.execute("SELECT * FROM flags WHERE id=?", (flag_id,)).fetchone()
-    if not row:
-        raise HTTPException(404, detail="开关不存在")
+        if not row:
+            raise HTTPException(404, detail="开关不存在")
+        summary = _override_summary(conn, flag_id)
     d = dict(row)
     d["status_label"] = FLAG_STATUS_LABEL.get(d["status"], d["status"])
+    d.update(summary)
     return d
 
 

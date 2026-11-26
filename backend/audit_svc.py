@@ -11,17 +11,35 @@ from db import connect
 router = APIRouter(prefix="/api/audit", tags=["audit"])
 
 
-def write_audit(conn, actor: str, action: str, entity: str, entity_id: int | None, detail: str) -> None:
+def write_audit(
+    conn,
+    actor: str,
+    action: str,
+    entity: str,
+    entity_id: int | None,
+    detail: str,
+    expires_at: float | None = None,
+) -> None:
     conn.execute(
-        "INSERT INTO audit_log(actor, action, entity, entity_id, detail, created_at) VALUES(?,?,?,?,?,?)",
-        (actor, action, entity, entity_id, detail, time.time()),
+        "INSERT INTO audit_log(actor, action, entity, entity_id, detail, expires_at, created_at) "
+        "VALUES(?,?,?,?,?,?,?)",
+        (actor, action, entity, entity_id, detail, expires_at, time.time()),
     )
 
 
-def write_history(conn, actor: str, action: str, detail: str, flag_id: int | None = None, env_id: int | None = None) -> None:
+def write_history(
+    conn,
+    actor: str,
+    action: str,
+    detail: str,
+    flag_id: int | None = None,
+    env_id: int | None = None,
+    expires_at: float | None = None,
+) -> None:
     conn.execute(
-        "INSERT INTO change_history(flag_id, env_id, action, detail, actor, created_at) VALUES(?,?,?,?,?,?)",
-        (flag_id, env_id, action, detail, actor, time.time()),
+        "INSERT INTO change_history(flag_id, env_id, action, detail, actor, expires_at, created_at) "
+        "VALUES(?,?,?,?,?,?,?)",
+        (flag_id, env_id, action, detail, actor, expires_at, time.time()),
     )
 
 
